@@ -258,6 +258,7 @@ async function readResponseJson(response) {
 
 export class Care1960ApiSource {
   #snapshot;
+  #cursorPositions = new Map();
   #loadPromise;
   #selected = [];
   #hasMore = false;
@@ -320,6 +321,15 @@ export class Care1960ApiSource {
     // even when a response is malformed or the network result is uncertain.
     this.#loadPromise ??= this.readInput().then((response) => {
       this.#snapshot = artifactsFromApiResponse(response, this.config);
+      // Clinical artifacts normalize dates to milliseconds. PostgreSQL cursors
+      // must preserve the source microseconds or the same row can repeat.
+      const data = atPath(response, this.config.recordsPath ?? '');
+      const rows = Array.isArray(data) ? data : [data];
+      const fields = { ...DEFAULT_RESPONSE_FIELDS, ...this.config.fields };
+      rows.forEach((row, index) => this.#cursorPositions.set(this.#snapshot[index].jobId, {
+        attestedAt: atPath(row, fields.attestedAt),
+        scribeJobId: atPath(row, fields.jobId).trim()
+      }));
     });
     await this.#loadPromise;
   }
@@ -331,21 +341,30 @@ export class Care1960ApiSource {
     return structuredClone(this.#selected);
   }
 
+  async finishQueuePage() {
+    // Scheduled runs rotate even after per-patient failures. An empty page
+    // starts a new sweep, so failed records are retried rather than lost.
+    if (this.config.input !== 'http' || !this.config.cursorFile) return false;
+    await this.load();
+    if (this.#snapshot.length === 0) {
+      await fs.unlink(this.config.cursorFile).catch(error => {
+        if (error.code !== 'ENOENT') throw error;
+      });
+      return true;
+    }
+    return this.commitCursor();
+  }
+
   async commitCursor() {
     if (this.config.input !== 'http' || !this.config.cursorFile || this.#selected.length === 0) return false;
-    const selected = [...this.#selected].sort((left, right) => {
-      const byTime = left.attestation.at.localeCompare(right.attestation.at);
-      return byTime || left.jobId.localeCompare(right.jobId);
+    const positions = this.#selected.map(record => this.#cursorPositions.get(record.jobId));
+    const fraction = timestamp => (timestamp.match(/\.(\d+)/)?.[1] ?? '').slice(3).padEnd(6, '0');
+    positions.sort((left, right) => {
+      const byTime = new Date(left.attestedAt).valueOf() - new Date(right.attestedAt).valueOf();
+      return byTime || fraction(left.attestedAt).localeCompare(fraction(right.attestedAt))
+        || left.scribeJobId.localeCompare(right.scribeJobId);
     });
-    const last = selected.at(-1);
-    const prefix = `${this.config.orgId.toLowerCase()}:`;
-    if (!last.jobId.startsWith(prefix)) {
-      throw failure('CARE1960_CURSOR_INVALID', 'Care1960 cursor job identity is invalid');
-    }
-    await writeCursorFile(this.config.cursorFile, {
-      attestedAt: last.attestation.at,
-      scribeJobId: last.jobId.slice(prefix.length)
-    });
+    await writeCursorFile(this.config.cursorFile, positions.at(-1));
     return true;
   }
 

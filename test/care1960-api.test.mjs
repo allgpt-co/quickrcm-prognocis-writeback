@@ -450,7 +450,7 @@ test('HTTP cursor is injected and advances only after explicit successful reconc
   assert.equal(source.hasMore(), true);
   assert.equal(await source.commitCursor(), true);
   assert.deepEqual(JSON.parse(await fs.readFile(cursorFile, 'utf8')), {
-    attestedAt: artifact.attestation.at,
+    attestedAt: sqlResponse[0].attestation.attested_at,
     scribeJobId: sqlResponse[0].scribe_job_id
   });
   assert.equal((await fs.stat(cursorFile)).mode & 0o777, 0o600);
@@ -590,7 +590,7 @@ test('retry-failed RPC refuses ambiguous responses, HTTP errors and redirects wi
   }
 });
 
-test('CLI retires an exhausted HTTP record and advances its cursor without connecting to the EHR', async (t) => {
+for (const scenario of ['exhausted', 'retired-reset', 'rpc-failed']) test(`CLI rotates past ${scenario} with default cursor and no EHR connection`, async (t) => {
   const { directory, requestFile } = await files(t);
   const updates = [];
   let removed = false;
@@ -603,12 +603,13 @@ test('CLI retires an exhausted HTTP record and advances its cursor without conne
         clinical_export_id: '44444444-4444-4444-8444-444444444444' };
       if (req.url.endsWith('/retry_failed')) {
         updates.push(JSON.parse(body));
+        if (scenario === 'rpc-failed') { res.statusCode = 503; res.end('{}'); return; }
         res.end(JSON.stringify([{ ...common, retry_failed: true }]));
       } else if (req.url.endsWith('/written_back')) {
         updates.push(JSON.parse(body));
         removed = true;
         res.end(JSON.stringify([{ ...common, written_back: true, written_back_at: '2026-09-23T12:00:00Z' }]));
-      } else res.end(JSON.stringify(removed ? [] : [record()]));
+      } else res.end(JSON.stringify(removed || JSON.parse(body).p_after_scribe_job_id ? [] : [record()]));
     });
   });
   const config = JSON.parse(await fs.readFile(new URL('../config/writeback.example.json', import.meta.url)));
@@ -618,8 +619,7 @@ test('CLI retires an exhausted HTTP record and advances its cursor without conne
   config.care1960 = {
     ...fileConfig, input: 'http', requestFile, apiUrl, timeoutMs: 2000,
     setRetryFailedUrl: apiUrl.replace('/clinical_response', '/retry_failed'),
-    markWrittenBackUrl: apiUrl.replace('/clinical_response', '/written_back'),
-    cursorFile: path.join(directory, 'cursor.json')
+    markWrittenBackUrl: apiUrl.replace('/clinical_response', '/written_back')
   };
   config.browser.cdpEndpoint = 'http://127.0.0.1:9';
   for (const name of Object.keys(config.prognocis.selectors)) {
@@ -636,6 +636,8 @@ test('CLI retires an exhausted HTTP record and advances its cursor without conne
   await retryLedger.init();
   const jobKey = createHash('sha256').update(`${example.org_id}:${example.scribe_job_id}`).digest('hex');
   for (let attempt = 0; attempt < 3; attempt += 1) await retryLedger.beginAttempt(jobKey, 3);
+  if (scenario === 'retired-reset') await retryLedger.markRetired(jobKey);
+  const cursorFile = config.runtime.retryLedgerFile + '.cursor.json';
   const configFile = path.join(directory, 'config.json');
   await fs.writeFile(configFile, JSON.stringify(config));
   const args = ['src/cli.mjs', 'run', '--config', configFile];
@@ -643,24 +645,66 @@ test('CLI retires an exhausted HTTP record and advances its cursor without conne
     ...process.env, SUPABASE_ANON_KEY: 'synthetic-key', SUPABASE_TENANT_API_KEY: 'synthetic-tenant-jwt',
     CLINICAL_WRITE_ACK: WRITE_ACKNOWLEDGEMENT
   } };
-  await assert.rejects(promisify(execFile)(process.execPath, args, options), (error) => {
-    assert.equal(error.code, 1, 'Retired failures still signal an operational failure');
-    assert.equal(error.stderr, '');
-    const summary = JSON.parse(error.stdout.trim().split('\n').at(-1));
-    assert.equal(summary.retryFailed, 1);
-    assert.equal(summary.failed, 0);
-    assert.equal(summary.verified, 0);
-    return true;
-  });
-  assert.deepEqual(updates, [
+  const result = await promisify(execFile)(process.execPath, args, options);
+  assert.equal(result.stderr, '');
+  const summary = JSON.parse(result.stdout.trim().split('\n').at(-1));
+  assert.equal(summary.retryFailed, scenario === 'rpc-failed' ? 0 : 1);
+  assert.equal(summary.failed, scenario === 'rpc-failed' ? 1 : 0);
+  assert.equal(summary.verified, 0);
+  assert.deepEqual(updates, (scenario === 'rpc-failed' ? [{ p_scribe_job_id: example.scribe_job_id, p_retry_failed: true }] : [
     { p_scribe_job_id: example.scribe_job_id, p_retry_failed: true },
     { p_scribe_job_id: example.scribe_job_id, p_written_back: true }
-  ]);
-  const cursor = JSON.parse(await fs.readFile(config.care1960.cursorFile, 'utf8'));
+  ]));
+  const cursor = JSON.parse(await fs.readFile(cursorFile, 'utf8'));
   assert.equal(cursor.scribeJobId, example.scribe_job_id);
   assert.equal(await fs.readFile(config.runtime.ledgerFile, 'utf8'), '');
   await assert.rejects(fs.access(config.runtime.lockFile), { code: 'ENOENT' });
   const { stdout } = await promisify(execFile)(process.execPath, args, options);
   assert.equal(JSON.parse(stdout.trim().split('\n').at(-1)).queued, 0);
-  assert.equal(updates.length, 2);
+  assert.equal(updates.length, scenario === 'rpc-failed' ? 1 : 2);
+  await assert.rejects(fs.access(cursorFile), { code: 'ENOENT' });
+});
+
+test('one-record pages rotate past a failed patient across restarts and wrap to retry it', async t => {
+  const { directory, requestFile } = await files(t);
+  await fs.writeFile(requestFile, JSON.stringify({ p_limit: 1 }));
+  const first = record();
+  first.attestation.attested_at = '2026-09-23T12:00:00.123456+00:00';
+  const second = record();
+  second.scribe_job_id = '77777777-7777-4777-8777-777777777777';
+  second.attestation.attested_at = '2026-12-01T12:00:00Z';
+  const seen = [];
+  const apiUrl = await server(t, (req, res) => {
+    let body = '';
+    req.on('data', chunk => body += chunk);
+    req.on('end', () => {
+      const input = JSON.parse(body);
+      const after = input.p_after_scribe_job_id;
+      if (after === first.scribe_job_id) assert.equal(input.p_after_attested_at, first.attestation.attested_at);
+      seen.push(after ?? null);
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify(!after ? [first] : after === first.scribe_job_id ? [second] : []));
+    });
+  });
+  const cursorFile = path.join(directory, 'queue-cursor.json');
+  const makeSource = () => new Care1960ApiSource({
+    input: 'http', orgId: first.org_id, apiUrl, requestFile, cursorFile, timeoutMs: 1000
+  }, { apiKey: 'synthetic-key', bearerToken: 'synthetic-token' });
+  let source = makeSource();
+  let [value] = await source.listAttestedArtifacts(1);
+  assert.ok(value.jobId.endsWith(first.scribe_job_id));
+  // The failed record is deliberately left in the API. Progress is independent
+  // of successful saves or failure-flag RPCs.
+  await source.finishQueuePage();
+  source = makeSource();
+  [value] = await source.listAttestedArtifacts(1);
+  assert.ok(value.jobId.endsWith(second.scribe_job_id));
+  await source.finishQueuePage();
+  source = makeSource();
+  assert.deepEqual(await source.listAttestedArtifacts(1), []);
+  await source.finishQueuePage();
+  source = makeSource();
+  [value] = await source.listAttestedArtifacts(1);
+  assert.ok(value.jobId.endsWith(first.scribe_job_id), 'failed record must not be permanently skipped');
+  assert.deepEqual(seen, [null, first.scribe_job_id, second.scribe_job_id, null]);
 });

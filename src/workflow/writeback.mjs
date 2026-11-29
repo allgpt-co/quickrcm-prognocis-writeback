@@ -35,7 +35,7 @@ export async function runWriteback(config, { source, destination, ledger, retryL
     const safeJobKey = jobKey(artifact.jobId);
     const started = Date.now();
     let attempted = false;
-    const retireFailedRecord = async () => {
+    const retireFailedRecord = async (reconcile = false) => {
       await source.revalidate(artifact);
       // Persist the failure flag first. Never remove a failed record from the
       // source queue until its retry-failed response has been validated.
@@ -47,7 +47,7 @@ export async function runWriteback(config, { source, destination, ledger, retryL
         });
       }
       await retryLedger.markRetired(safeJobKey);
-      await audit.error('writeback_record_retry_exhausted', {
+      await audit.error(reconcile ? 'writeback_record_retirement_reconciled' : 'writeback_record_retry_exhausted', {
         jobKey: safeJobKey, artifactHash: artifact.artifactHash,
         status: 'retry-failed', count: retryLedger.get(safeJobKey).attempts,
         durationMs: Date.now() - started
@@ -56,19 +56,16 @@ export async function runWriteback(config, { source, destination, ledger, retryL
     };
     try {
       if (retryEnabled && retryLedger.get(safeJobKey).retired) {
-        summary.skipped += 1;
-        await audit.info('writeback_record_already_retired', {
-          jobKey: safeJobKey, artifactHash: artifact.artifactHash, status: 'retry-failed'
-        });
+        // The API returned it as pending again. Repair the source flags instead
+        // of silently skipping the head of a one-record queue forever.
+        await retireFailedRecord(true);
         continue;
       }
-      if (config.automation.writeEnabled && ledger.isAcknowledged(artifact.artifactHash)) {
+
+      if (!retryEnabled && config.automation.writeEnabled && ledger.isAcknowledged(artifact.artifactHash)) {
         summary.skipped += 1;
         await audit.info('writeback_record_already_acknowledged', {
-          jobKey: safeJobKey,
-          artifactHash: artifact.artifactHash,
-          status: 'idempotent',
-          durationMs: Date.now() - started
+          jobKey: safeJobKey, artifactHash: artifact.artifactHash, status: 'idempotent'
         });
         continue;
       }

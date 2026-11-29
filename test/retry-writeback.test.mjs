@@ -75,7 +75,8 @@ test('initial attempt plus exactly two retries survive restarts; exhausted job l
   assert.equal(services.ledger.has(first.artifactHash), false, 'Retirement must not fabricate draft proof');
   assert.equal(services.ledger.isAcknowledged(first.artifactHash), false);
   const replay = await runWriteback(config, await f.reopen());
-  assert.equal(replay.skipped, 2);
+  assert.equal(replay.retryFailed, 1);
+  assert.equal(replay.recovered, 1);
   assert.equal(f.events.filter((value) => value === 'write:tenant:job-1').length, 3);
   const stored = await fs.readFile(f.file, 'utf8');
   assert.doesNotMatch(stored, /patient|dob|hpi|tenant:job|Synthetic/i);
@@ -191,4 +192,39 @@ test('retirement refuses mismatched export identities', async (t) => {
   f.source.markWrittenBack = async () => ({ ...acknowledgement, clinicalExportId: '55555555-5555-4555-8555-555555555555' });
   assert.equal((await runWriteback(config, services)).failed, 1);
   assert.equal(services.retryLedger.get(key(first)).retired, false);
+});
+
+test('retired pending record repairs API flags and does not block the next patient', async t => {
+  const f = await fixture(t);
+  const services = await f.reopen();
+  for (let i = 0; i < 3; i++) await services.retryLedger.beginAttempt(key(first), 3);
+  await services.retryLedger.markRetired(key(first));
+  f.source.listAttestedArtifacts = async () => [first, second];
+  f.destination.process = async value => {
+    assert.equal(value.jobId, second.jobId, 'retired patient must not be written again');
+    return { status: 'DRAFT_VERIFIED', ehrEncounterId: 'encounter-2' };
+  };
+  const summary = await runWriteback(config, services);
+  assert.equal(summary.retryFailed, 1);
+  assert.equal(summary.acknowledged, 1);
+  assert.deepEqual(f.events.slice(0, 2), ['flag:tenant:job-1', 'ack:tenant:job-1']);
+});
+
+test('failed retirement reconciliation is logged and later patients still run', async t => {
+  const f = await fixture(t);
+  const services = await f.reopen();
+  for (let i = 0; i < 3; i++) await services.retryLedger.beginAttempt(key(first), 3);
+  await services.retryLedger.markRetired(key(first));
+  f.source.listAttestedArtifacts = async () => [first, second];
+  f.source.markRetryFailed = async () => { throw Object.assign(new Error('offline'), { code: 'CARE1960_HTTP_UNAVAILABLE' }); };
+  const errors = [];
+  services.audit.error = async (event, details) => errors.push([event, details.errorCode]);
+  f.destination.process = async value => {
+    assert.equal(value.jobId, second.jobId);
+    return { status: 'DRAFT_VERIFIED', ehrEncounterId: 'encounter-2' };
+  };
+  const summary = await runWriteback(config, services);
+  assert.equal(summary.failed, 1);
+  assert.equal(summary.acknowledged, 1);
+  assert.deepEqual(errors, [['writeback_record_failed', 'CARE1960_HTTP_UNAVAILABLE']]);
 });

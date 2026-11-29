@@ -300,3 +300,20 @@ both Notes-tab selectors and Assessment page/save URL patterns. Both narratives
 are required API keys (text or null) in the version 4 artifact and are included in
 its verification hash. Deploy Care1960 migration 0028 before this writer. Legacy
 version 3 artifacts are rejected. The writer never edits diagnosis codes or Procedures.
+
+### Queue progress and patient failures
+
+Scheduled HTTP writeback runs maintain a rotating queue cursor (by default,
+`runtime.retryLedgerFile + ".cursor.json"`; an explicit `care1960.cursorFile`
+overrides it). After a processed page, the next run starts after that page,
+including when a patient failed or a status-update RPC failed. An empty page
+resets the cursor for a new sweep, so unresolved records are revisited with
+their existing bounded retry budget. No-ack runs and probes do not advance it.
+
+If an API record is pending but the local ledger already retired it, the worker
+reconciles the failure flags without another EHR write. A pending record with
+existing verification proof similarly has its acknowledgement repaired.
+Per-patient failures remain ERROR events and summary counts but do not produce
+a failing scheduler exit code. Global startup, authentication, source-validation,
+and cursor-persistence failures still stop the run and exit nonzero. Review the
+audit events for patient outcomes, not just Coolify's task status.

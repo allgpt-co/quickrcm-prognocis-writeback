@@ -55,6 +55,12 @@ async function main() {
     responseFile: args.responseFile,
     sourceOnly: args.command === 'validate-response'
   });
+  const rotatingQueue = args.command === 'run' && !args.noAcknowledge
+    && config.automation.writeEnabled && config.care1960.input === 'http'
+    && config.automation.maxRetries !== undefined;
+  if (rotatingQueue) {
+    config.care1960.cursorFile ??= config.runtime.retryLedgerFile + '.cursor.json';
+  }
   const source = new Care1960ApiSource(config.care1960, {
     apiKey: config.secrets.care1960ApiKey,
     bearerToken: config.secrets.care1960BearerToken
@@ -109,9 +115,12 @@ async function main() {
       acknowledgeSource: !args.noAcknowledge
     });
     // A supervised no-ack run must not consume a page or advance its cursor.
-    if (args.command === 'run' && !args.noAcknowledge && summary.failed === 0) await source.commitCursor();
+    if (rotatingQueue) await source.finishQueuePage();
+    else if (args.command === 'run' && !args.noAcknowledge && summary.failed === 0) await source.commitCursor();
     process.stdout.write(`${JSON.stringify(summary)}\n`);
-    if (summary.failed > 0 || summary.retryFailed > 0) process.exitCode = 1;
+    // Patient errors are audited and retried on later sweeps. Keep the scheduler
+    // alive; startup/authentication/source/cursor failures still throw and exit 1.
+    if (!rotatingQueue && (summary.failed > 0 || summary.retryFailed > 0)) process.exitCode = 1;
   } finally {
     if (context) await closeBrowser(context).catch(() => {});
     await releaseLock();

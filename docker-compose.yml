@@ -113,7 +113,50 @@ services:
     #   node src/cli.mjs run --config config/writeback.json
     command: ["run", "--config", "config/writeback.json"]
 
+  monitor:
+    image: 557690613141.dkr.ecr.us-east-1.amazonaws.com/allgpt-co/quickrcm-prognocis-writeback:latest
+    pull_policy: always
+    restart: unless-stopped
+    init: true
+    entrypoint: ["node"]
+    command: ["src/monitor-cli.mjs", "--config", "/app/config/writeback.json", "--loop"]
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    pids_limit: 64
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    environment:
+      SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY}
+      SUPABASE_TENANT_API_KEY: ${SUPABASE_TENANT_API_KEY}
+      SMTP_HOST: ${SMTP_HOST}
+      SMTP_PORT: ${SMTP_PORT}
+      SMTP_USERNAME: ${SMTP_USERNAME}
+      SMTP_PASSWORD: ${SMTP_PASSWORD}
+      MONITOR_EMAIL_FROM: ${MONITOR_EMAIL_FROM}
+      MONITOR_EMAIL_TO: ${MONITOR_EMAIL_TO}
+      MONITOR_STATE_FILE: /app/.monitor/state.json
+      MONITOR_INTERVAL_SECONDS: "300"
+      MONITOR_QUEUE_THRESHOLD: "10"
+      MONITOR_SUSTAIN_MINUTES: "15"
+      MONITOR_STALE_MINUTES: "10"
+      MONITOR_OLDEST_MINUTES: "30"
+    volumes:
+      - type: bind
+        source: ./config/writeback.json
+        target: /app/config/writeback.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - writeback_runtime:/app/.runtime:ro
+      - monitor_runtime:/app/.monitor
+
 volumes:
   # Persistent runtime state; survives `docker compose down` (removed only by
   # an explicit `docker compose down -v`).
   writeback_runtime:
+  monitor_runtime:

@@ -317,3 +317,57 @@ Per-patient failures remain ERROR events and summary counts but do not produce
 a failing scheduler exit code. Global startup, authentication, source-validation,
 and cursor-persistence failures still stop the run and exit nonzero. Review the
 audit events for patient outcomes, not just Coolify's task status.
+
+## Email monitoring
+
+`node src/monitor-cli.mjs --config config/writeback.json --loop` runs a read-only
+monitor independently of the browser writer. Deploy it as a separate container
+using the same image, with `entrypoint: ["node"]` (no Chromium), the writer config
+and runtime volume mounted read-only, and a separate writable `/app/.monitor`
+volume. It needs the existing tenant API credentials, but no EHR credentials or
+write acknowledgement. It never consumes the writer cursor or updates records.
+
+Runtime environment (SMTP secrets must never be committed):
+
+- `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`: reuse the authorized
+  rcmv2 production SMTP configuration. TLS is required; port 465 uses implicit TLS.
+- `MONITOR_EMAIL_FROM=noreply@hi.quickintell.com`
+- `MONITOR_EMAIL_TO=hp@quickintell.com`
+- `MONITOR_STATE_FILE=/app/.monitor/state.json`
+- `MONITOR_INTERVAL_SECONDS=300`
+- `MONITOR_QUEUE_THRESHOLD=10`
+- `MONITOR_SUSTAIN_MINUTES=15`
+- `MONITOR_STALE_MINUTES=10`
+- `MONITOR_OLDEST_MINUTES=30`
+
+Alerts cover new logged failures (including retry exhaustion), API/audit read
+failures, a queue at/above the threshold for 15 continuous minutes, an attested
+record older than 30 minutes persisting for 15 minutes, and a waiting queue with
+no observed writer activity for 10 minutes. Queue counts include all eligible
+pending pages, ignoring the writer's current page/filter. Scans cap at 10,000
+records and label capped counts as lower bounds. Clinical text is only transient
+in the existing API response; emails/state contain counts, error codes and hashed
+record references, not patient names or clinical content.
+
+The monitor checks on startup and every five minutes after each check. New errors
+are batched with a 15-minute global email cooldown; a first alert normally arrives
+within five minutes, subsequent new errors can wait up to the cooldown plus one
+check interval. Duplicate job/error pairs are suppressed for seven days. Retry
+exhaustion is a separate escalation. Continuing operational conditions remind
+every six hours, and recovery produces a notification. Mail rejection preserves
+pending notices for the next check; successful SMTP acceptance is recorded, not
+inbox delivery. A crash between SMTP acceptance and state persistence can produce
+a duplicate (at-least-once delivery). State survives container replacement.
+
+At first startup, historical audit errors older than 15 minutes are not replayed;
+existing queue issues are still evaluated. Failed/retired records are excluded by
+the queue API, and their future exhaustion events are reported from the audit.
+The monitor is independent of the writer container and scheduler, but cannot send
+email if its own host/container or SMTP service is down. SMTP/check failures remain
+visible in monitor container logs. Use external infrastructure monitoring for a
+host-wide outage. Pending emails resume when SMTP recovers.
+
+Use `--test-email` instead of `--loop` for one explicitly requested delivery test.
+No browser opens and no EHR changes occur. Without either flag, one check runs.
+The monitor has its own lock and durable state; never share its state directory
+between multiple tenants. Changing the monitor's tenant requires a new state volume.

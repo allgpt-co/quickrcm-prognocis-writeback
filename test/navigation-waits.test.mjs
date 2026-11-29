@@ -104,3 +104,41 @@ test('overlay dismissal reacquires a frame replaced during a click', async () =>
     assert.equal(await page.frames()[1].locator('#dismiss').count(), 0);
   } finally { await browser.close(); }
 });
+
+for (const delay of [0, 1300]) test(`patient alert uses X and waits for modal to disappear; delay=${delay}`, async () => {
+  const browser = await launch();
+  try {
+    const page = await browser.newPage();
+    await page.route('https://ehr.test/**', route => route.fulfill({body:'Alert details'}));
+    await page.setContent(`
+      <a id="hide" onclick="window.wrongClick=true">Hide</a>
+      <div id="modalWindow2"><a class="jqmClose boxclose" onclick="window.wrongClick=true">Unrelated</a></div>
+      <div id="modalWindow1" hidden>
+        <a class="jqmClose boxclose" onclick="window.closeClicks++;setTimeout(()=>this.parentElement.hidden=true,300)">X</a>
+        <iframe src="https://ehr.test/scrModal.jsp?url=PatientAlert.action2"></iframe>
+        <button onclick="window.wrongClick=true">OK</button><input type="checkbox">
+      </div>
+      <script>window.closeClicks=0;window.wrongClick=false;setTimeout(()=>{document.querySelector('#modalWindow1').hidden=false;document.querySelector('#hide').hidden=true;document.querySelector('#modalWindow2').hidden=true},${delay});</script>`);
+    // Only the real alert is eligible. Unrelated controls exist but must never
+    // be used when the PatientAlert dialog is present.
+    const writer = new PrognocisBrowser(page, {
+      transientOverlayWaitMs: 1500, selectors: {}
+    }, {});
+    await writer.dismissTransientOverlay({ waitForPossible: true });
+    assert.equal(await page.locator('#modalWindow1').isVisible(), false);
+    assert.equal(await page.evaluate(()=>window.closeClicks), 1);
+    assert.equal(await page.evaluate(()=>window.wrongClick), false);
+    assert.equal(await page.locator('input').isChecked(), false);
+  } finally { await browser.close(); }
+});
+
+test('a patient alert that remains visible is not reported as dismissed', async () => {
+  const browser = await launch();
+  try {
+    const page = await browser.newPage();
+    await page.route('https://ehr.test/**', route => route.fulfill({body:'Alert details'}));
+    await page.setContent('<div id="modalWindow1"><a class="jqmClose boxclose">X</a><iframe src="https://ehr.test/PatientAlert.action2"></iframe></div>');
+    const writer = new PrognocisBrowser(page, {selectors:{}}, {});
+    await assert.rejects(writer.dismissTransientOverlay(), {code:'OVERLAY_DISMISS_UNSTABLE'});
+  } finally { await browser.close(); }
+});

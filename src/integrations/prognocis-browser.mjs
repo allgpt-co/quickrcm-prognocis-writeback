@@ -244,27 +244,43 @@ export class PrognocisBrowser {
   }
 
   async dismissTransientOverlay({ waitForPossible = false } = {}) {
-    if (!this.selectors.transientOverlayDismiss) return;
-    const deadline = Date.now() + Math.max(this.config.transientOverlayWaitMs ?? 1_500, 1_500);
+    // PatientAlert uses the top-level jqModal X. Scope it to the alert iframe,
+    // never an unrelated modal, its OK button, or a Hide-alert checkbox.
+    const alertSelector = '[id^="modalWindow"]:has(iframe[src*="PatientAlert.action2"])';
+    let deadline = Date.now() + Math.max(this.config.transientOverlayWaitMs ?? 3_000, 3_000);
     let recovering = false;
+    let closing = false;
     do {
       try {
-        const dismiss = await optionalVisibleInFrames(this.rootPage, this.selectors.transientOverlayDismiss);
+        const alert = await optionalVisibleInFrames(this.rootPage, alertSelector);
+        const dismiss = alert
+          ? { locator: alert.locator.locator('a.jqmClose.boxclose').first() }
+          : this.selectors.transientOverlayDismiss
+            ? await optionalVisibleInFrames(this.rootPage, this.selectors.transientOverlayDismiss)
+            : null;
         if (dismiss) {
-          await dismiss.locator.click({ timeout: Math.max(1, deadline - Date.now()) });
-          await this.rootPage.waitForTimeout(100);
+          // Give a late-arriving dialog its own close budget. The discovery
+          // deadline may already be nearly spent when the overlay appears.
+          if (!closing) { deadline = Date.now() + 5_000; closing = true; }
+          await dismiss.locator.click({ timeout: Math.min(1_500, Math.max(1, deadline - Date.now())) });
+          await (alert?.locator ?? dismiss.locator).waitFor({
+            state: 'hidden', timeout: Math.min(1_500, Math.max(1, deadline - Date.now()))
+          });
+          // Reacquire controls: another overlay can appear during frame reload.
+          recovering = true;
+        } else if (closing || (!waitForPossible && !recovering)) {
           return;
         }
-        if (!waitForPossible && !recovering) return;
       } catch (error) {
         if (this.rootPage.isClosed() || !/context|detach|destroyed|timeout/i.test(error.message)) throw error;
-        // This control only dismisses an overlay. Reacquire it from the new
-        // frameset instead of failing a completed clinical read-back.
         recovering = true;
       }
       await this.rootPage.waitForTimeout(100);
     } while (Date.now() < deadline);
-    if (await optionalVisibleInFrames(this.rootPage, this.selectors.transientOverlayDismiss)) {
+    const alert = await optionalVisibleInFrames(this.rootPage, alertSelector);
+    const remaining = this.selectors.transientOverlayDismiss
+      ? await optionalVisibleInFrames(this.rootPage, this.selectors.transientOverlayDismiss) : null;
+    if (alert || remaining) {
       throw Object.assign(new Error('Transient overlay did not stabilize for dismissal'), {
         code: 'OVERLAY_DISMISS_UNSTABLE'
       });

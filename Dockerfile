@@ -99,7 +99,7 @@ COPY --chmod=0755 docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 # The npm/npx/corepack binaries are removed from the final image: the runtime
 # executes only node, the entrypoint, and Chromium — no package manager is ever
 # invoked — so this shrinks the image and reduces attack surface.
-RUN mkdir -p /app/.runtime \
+RUN mkdir -p /app/.runtime /app/.monitor \
     && chown -R node:node /app /ms-playwright \
     && rm -rf /usr/local/lib/node_modules/npm \
               /usr/local/lib/node_modules/corepack \

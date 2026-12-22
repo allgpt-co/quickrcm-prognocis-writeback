@@ -21,6 +21,7 @@
     "attested_by": "33333333-3333-4333-8333-333333333333"
   },
   "note": {
+    "chief_complaint": "Improving cough.",
     "hpi": "Patient reports an improving cough.",
     "ros": "Respiratory: cough. Constitutional: denies fever or chills.",
     "physical_examination": "Lungs clear to auscultation.",

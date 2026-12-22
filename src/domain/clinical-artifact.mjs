@@ -97,6 +97,7 @@ function hashInput(record) {
       byId: record.attestation.byId
     },
     sections: {
+      chiefComplaint: record.sections.chiefComplaint,
       hpi: record.sections.hpi,
       ros: record.sections.ros,
       physicalExamination: record.sections.physicalExamination,
@@ -121,7 +122,7 @@ export function clinicalArtifactHash(record) {
 function normalizeClinicalArtifact(value) {
   const artifact = requireObject(value, 'clinical artifact');
   requireExactFields(artifact, TOP_LEVEL_FIELDS, 'clinical artifact');
-  if (artifact.version !== 4) throw new Error('Unsupported clinical artifact version');
+  if (artifact.version !== 5) throw new Error('Unsupported clinical artifact version');
   if (artifact.source !== 'care1960-scribe') throw new Error('Unsupported clinical artifact source');
   if (artifact.status !== 'ATTESTED') throw new Error('Only provider-approved ATTESTED notes may be exported');
 
@@ -136,7 +137,7 @@ function normalizeClinicalArtifact(value) {
   const attestation = requireObject(artifact.attestation, 'attestation');
   requireExactFields(attestation, new Set(['at', 'byId']), 'attestation');
   const sections = requireObject(artifact.sections, 'sections');
-  requireExactFields(sections, new Set(['hpi', 'ros', 'physicalExamination', 'assessment', 'plan']), 'sections');
+  requireExactFields(sections, new Set(['chiefComplaint', 'hpi', 'ros', 'physicalExamination', 'assessment', 'plan']), 'sections');
 
   if (!Array.isArray(artifact.diagnoses) || artifact.diagnoses.length !== 0) {
     throw new Error('Care1960 exports contain narrative sections only; diagnoses must be empty');
@@ -166,6 +167,7 @@ function normalizeClinicalArtifact(value) {
       byId: requireText(attestation.byId, 'attestation.byId', 100)
     },
     sections: {
+      chiefComplaint: normalizeClinicalSection(sections.chiefComplaint, 'sections.chiefComplaint', 200_000),
       hpi: normalizeClinicalSection(sections.hpi, 'sections.hpi', 200_000),
       ros: normalizeClinicalSection(sections.ros, 'sections.ros', 200_000),
       physicalExamination: normalizeClinicalSection(

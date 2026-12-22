@@ -92,14 +92,14 @@ function validatePrognocis(config) {
     prognocis.sectionUrlPatterns ?? {},
     'prognocis.sectionUrlPatterns'
   );
-  for (const section of ['hpi', 'ros', 'physicalExamination', 'assessment', 'plan']) {
+  for (const section of ['chiefComplaint', 'hpi', 'ros', 'physicalExamination', 'assessment', 'plan']) {
     pattern(sectionUrlPatterns[section], `prognocis.sectionUrlPatterns.${section}`);
   }
   pattern(prognocis.sectionSaveUrlPattern, 'prognocis.sectionSaveUrlPattern');
   pattern(prognocis.draftSaveUrlPattern, 'prognocis.draftSaveUrlPattern');
   pattern(prognocis.draftSaveFrameUrlPattern, 'prognocis.draftSaveFrameUrlPattern');
   for (const [section, value] of Object.entries(prognocis.sectionSaveUrlPatterns ?? {})) {
-    if (!['hpi', 'ros', 'physicalExamination', 'assessment', 'plan'].includes(section)) throw new Error('Unknown section save pattern');
+    if (!['chiefComplaint', 'hpi', 'ros', 'physicalExamination', 'assessment', 'plan'].includes(section)) throw new Error('Unknown section save pattern');
     pattern(value, `prognocis.sectionSaveUrlPatterns.${section}`);
   }
   pattern(prognocis.draftStatusPattern, 'prognocis.draftStatusPattern');
@@ -183,7 +183,8 @@ export function validateConfigObject(config) {
   }
 
   if (automation.writeEnabled) {
-    requiredSelectors(selectors, 'prognocis', ['encounterProviderCell']);
+    requiredSelectors(selectors, 'prognocis', ['encounterProviderCell',
+      'chiefComplaintMenu', 'chiefComplaintField', 'chiefComplaintSaveButton']);
     if (prognocis.noteEntryMode === 'dictate-transcribe') {
       nonEmpty(prognocis.dictateTranscribeUrlPattern, 'prognocis.dictateTranscribeUrlPattern');
       nonEmpty(prognocis.dictateTranscribeSaveUrlPattern, 'prognocis.dictateTranscribeSaveUrlPattern');

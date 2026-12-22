@@ -66,6 +66,7 @@ function addWriteSelectors(value) {
   value.prognocis.hpiComplaintIdPattern = "sendCODE\\('(?:[^']*)','([^']+)'";
   Object.assign(value.prognocis.selectors, {
     encounterProviderCell: '.provider',
+    chiefComplaintMenu: '#cc', chiefComplaintField: '#cc-field', chiefComplaintSaveButton: '#cc-save',
     hpiMenu: '#hpi', hpiField: '#hpi-field', hpiSaveButton: '#hpi-save',
     hpiComplaintLookupButton: '#hpi-complaint',
     hpiComplaintSearchInput: '#hpi-complaint-search',
@@ -95,7 +96,8 @@ test('Dictate/Transcribe requires captured editors and save proof without compla
     dictateTranscribeUrlPattern: '/dictate', dictateTranscribeSaveUrlPattern: '/dictate'
   });
   const required = {
-    encounterProviderCell: '.provider', dictateTranscribeMenu: '#dictate-menu',
+    encounterProviderCell: '.provider',
+    chiefComplaintMenu: '#cc', chiefComplaintField: '#cc-field', chiefComplaintSaveButton: '#cc-save', dictateTranscribeMenu: '#dictate-menu',
     dictateTranscribeTitles: '.title', dictateTranscribeHeading: '#heading',
     dictateTranscribeField: '#note', dictateTranscribeSaveButton: '#save', draftStatus: '#status'
   };
@@ -164,7 +166,7 @@ test('encounter complaint selectors must be complete and bind the checkbox index
   assert.throws(() => validateConfigObject(value), /\{index\}/);
 });
 
-test('write mode requires all three clinical sections and draft proof without diagnosis selectors', () => {
+test('write mode requires all six clinical sections and draft proof without diagnosis selectors', () => {
   const value = config();
   value.automation.writeEnabled = true;
   addWriteSelectors(value);

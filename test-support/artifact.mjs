@@ -2,7 +2,7 @@ import { clinicalArtifactHash } from '../src/domain/clinical-artifact.mjs';
 
 export function artifact(overrides = {}) {
   const base = {
-    version: 4,
+    version: 5,
     source: 'care1960-scribe',
     status: 'ATTESTED',
     jobId: 'scribe-job-1',
@@ -25,6 +25,7 @@ export function artifact(overrides = {}) {
       byId: 'provider-1'
     },
     sections: {
+      chiefComplaint: 'Improving cough.',
       hpi: 'Patient reports an improving cough.',
       ros: 'Respiratory: cough. Constitutional: denies fever or chills.',
       physicalExamination: 'Mouth and throat normal. Lungs clear to auscultation.',

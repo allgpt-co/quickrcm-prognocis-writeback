@@ -44,7 +44,7 @@ async function server(t, handler) {
   return `http://127.0.0.1:${instance.address().port}/rest/v1/rpc/clinical_response`;
 }
 
-test('maps explicit API fields to a normalized three-section artifact and scopes identity by organization', () => {
+test('maps explicit API fields to a normalized six-section artifact and scopes identity by organization', () => {
   const response = record();
   response.note.hpi = `  ${response.note.hpi}  `;
   response.note.assessment = 'This must never become the physical exam.';
@@ -82,13 +82,13 @@ test('rejects explicitly stale or malformed written_back source states before br
 
 test('maps wrapped POST responses and database section names through configured JSON paths', () => {
   const value = record();
-  value.note = { hpi_text: 'Documented HPI.', ros_text: 'Documented ROS.', physical_exam_text: 'Documented exam.', assessment: 'Assessment.', plan: 'Plan.' };
+  value.note = { chief_complaint: 'Chief complaint.', hpi_text: 'Documented HPI.', ros_text: 'Documented ROS.', physical_exam_text: 'Documented exam.', assessment: 'Assessment.', plan: 'Plan.' };
   const [artifact] = artifactsFromApiResponse({ data: [value] }, {
     ...fileConfig, recordsPath: 'data', fields: {
       hpi: 'note.hpi_text', ros: 'note.ros_text', physicalExamination: 'note.physical_exam_text'
     }
   });
-  assert.deepEqual(artifact.sections, { hpi: 'Documented HPI.', ros: 'Documented ROS.', physicalExamination: 'Documented exam.', assessment: 'Assessment.', plan: 'Plan.' });
+  assert.deepEqual(artifact.sections, { chiefComplaint: 'Chief complaint.', hpi: 'Documented HPI.', ros: 'Documented ROS.', physicalExamination: 'Documented exam.', assessment: 'Assessment.', plan: 'Plan.' });
 });
 
 test('accepts null PrognoCIS identities and appointment type from the API', () => {
@@ -126,7 +126,7 @@ test('rejects sync-only, HPI-only, unapproved, wrong-tenant, ambiguous, or ident
 });
 
 test('migration 0023 section values pass API mapping while missing fields and wrong types still fail', () => {
-  const mappings = { hpi: 'hpi', ros: 'ros', physical_examination: 'physicalExamination', assessment: 'assessment', plan: 'plan' };
+  const mappings = { chief_complaint: 'chiefComplaint', hpi: 'hpi', ros: 'ros', physical_examination: 'physicalExamination', assessment: 'assessment', plan: 'plan' };
   for (const [field, section] of Object.entries(mappings)) {
     for (const text of [null, '', ' \t\n ', 'Not documented', '## Physical Examination']) {
       const response = record();
@@ -144,8 +144,8 @@ test('migration 0023 section values pass API mapping while missing fields and wr
     }
   }
   const allNull = record();
-  allNull.note = { hpi: null, ros: null, physical_examination: null, assessment: null, plan: null };
-  assert.deepEqual(artifactsFromApiResponse(allNull, fileConfig)[0].sections, { hpi: '', ros: '', physicalExamination: '', assessment: '', plan: '' });
+  allNull.note = { chief_complaint: null, hpi: null, ros: null, physical_examination: null, assessment: null, plan: null };
+  assert.deepEqual(artifactsFromApiResponse(allNull, fileConfig)[0].sections, { chiefComplaint: '', hpi: '', ros: '', physicalExamination: '', assessment: '', plan: '' });
 });
 
 test('response files are reread and changed content prevents recording verification', async (t) => {
@@ -400,6 +400,7 @@ test('migration 0010 SQL response is accepted through HTTP with no field overrid
   }, { apiKey: 'synthetic-gateway-anon-key', bearerToken: 'synthetic-tenant-jwt' });
   const [artifact] = await source.listAttestedArtifacts(1);
   assert.deepEqual(artifact.sections, {
+    chiefComplaint: sqlResponse[0].note.chief_complaint,
     hpi: sqlResponse[0].note.hpi,
     ros: sqlResponse[0].note.ros,
     physicalExamination: sqlResponse[0].note.physical_examination,

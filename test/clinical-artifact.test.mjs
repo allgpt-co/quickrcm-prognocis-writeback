@@ -9,7 +9,7 @@ import { artifact } from '../test-support/artifact.mjs';
 test('accepts only the strict provider-attested clinical artifact', () => {
   const validated = validateClinicalArtifact(artifact());
   assert.equal(validated.status, 'ATTESTED');
-  assert.deepEqual(Object.keys(validated.sections), ['hpi', 'ros', 'physicalExamination', 'assessment', 'plan']);
+  assert.deepEqual(Object.keys(validated.sections), ['chiefComplaint', 'hpi', 'ros', 'physicalExamination', 'assessment', 'plan']);
   assert.deepEqual(validated.diagnoses, []);
 });
 
@@ -55,4 +55,14 @@ test('canonical hash treats an omitted optional provider as null', () => {
   delete value.encounter.providerName;
   value.artifactHash = clinicalArtifactHash(value);
   assert.doesNotThrow(() => validateClinicalArtifact(value));
+});
+
+
+test('Chief Complaint changes invalidate verification and legacy five-section artifacts are rejected', () => {
+  const value = artifact();
+  value.sections.chiefComplaint = 'A different approved complaint';
+  assert.throws(() => validateClinicalArtifact(value), /hash does not match/);
+  const legacy = artifact({ version: 4 });
+  delete legacy.sections.chiefComplaint;
+  assert.throws(() => validateClinicalArtifact(legacy), /Unsupported clinical artifact version/);
 });

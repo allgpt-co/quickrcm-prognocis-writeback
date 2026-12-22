@@ -1,6 +1,7 @@
 [
   {
     "note": {
+      "chief_complaint": "Improving cough.",
       "hpi": "Synthetic HPI",
       "ros": "Synthetic ROS",
       "physical_examination": "Synthetic examination",

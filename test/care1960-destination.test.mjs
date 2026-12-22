@@ -20,7 +20,7 @@ for (const scenario of [
 ]) {
 test(`${scenario.name} survive Playwright save/read-back, replay without writes, and preserve conflicting EHR text`, async () => {
   const response = structuredClone(sqlResponse);
-  response[0].note = { assessment: null, plan: null, ...scenario.note };
+  response[0].note = { chief_complaint: null, assessment: null, plan: null, ...scenario.note };
   const executablePath = await resolveChromiumExecutable({
     projectRoot: process.cwd(),
     executablePath: process.env.PROGNOCIS_TEST_CHROMIUM_EXECUTABLE ?? ''
@@ -29,7 +29,7 @@ test(`${scenario.name} survive Playwright save/read-back, replay without writes,
   const browser = await chromium.launch({ headless: true, executablePath });
   try {
     const page = await browser.newPage();
-    const saved = { hpi: '', ros: '', physicalExamination: '', assessment: '', plan: '' };
+    const saved = { chiefComplaint: '', hpi: '', ros: '', physicalExamination: '', assessment: '', plan: '' };
     const writes = [];
     await page.route('https://ehr.example.test/**', async (route) => {
       if (route.request().method() === 'POST') {
@@ -94,6 +94,7 @@ test(`${scenario.name} survive Playwright save/read-back, replay without writes,
     assert.equal(first.duplicate, populated.length === 0);
     assert.deepEqual(saved, artifact.sections);
     assert.deepEqual(saved, {
+      chiefComplaint: scenario.note.chief_complaint?.trim() ?? '',
       hpi: scenario.note.hpi?.trim() ?? '',
       ros: scenario.note.ros?.trim() ?? '',
       physicalExamination: scenario.note.physical_examination?.trim() ?? '',
@@ -103,7 +104,7 @@ test(`${scenario.name} survive Playwright save/read-back, replay without writes,
     const second = await destination.process(artifact, { writeEnabled: true });
     assert.equal(second.duplicate, true);
     assert.deepEqual(writes, expectedWrites);
-    for (const section of ['assessment', 'plan']) {
+    for (const section of ['chiefComplaint', 'assessment', 'plan']) {
       const original = saved[section];
       saved[section] = 'Existing different clinician text';
       await assert.rejects(destination.process(artifact, { writeEnabled: true }), /refusing overwrite/);

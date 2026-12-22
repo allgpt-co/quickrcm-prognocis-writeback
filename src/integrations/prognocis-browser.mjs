@@ -19,7 +19,7 @@ import {
   readField
 } from '../browser/locators.mjs';
 
-const SECTION_NAMES = ['hpi', 'ros', 'physicalExamination', 'assessment', 'plan'];
+const SECTION_NAMES = ['chiefComplaint', 'hpi', 'ros', 'physicalExamination', 'assessment', 'plan'];
 const DICTATE_TRANSCRIBE_TITLES = {
   hpi: 'HPI General',
   ros: 'Review of Systems',
@@ -888,9 +888,14 @@ export class PrognocisBrowser {
     });
   }
 
+  usesDictateTranscribeFor(section) {
+    // Chief Complaint has no Dictate/Transcribe title; use its separately captured editor.
+    return this.usesDictateTranscribe && section !== 'chiefComplaint';
+  }
+
   async sectionField(section, appointmentType, { allowTemplate = false } = {}) {
     await this.dismissTransientOverlay();
-    if (this.usesDictateTranscribe) {
+    if (this.usesDictateTranscribeFor(section)) {
       return (await this.dictateTranscribeField(section, { select: true })).locator;
     }
     const assessmentPage = section === 'assessment' || section === 'plan';
@@ -975,7 +980,7 @@ export class PrognocisBrowser {
     while (Date.now() < deadline) {
       try {
         if (!field) {
-          const fresh = this.usesDictateTranscribe
+          const fresh = this.usesDictateTranscribeFor(section)
             ? await this.dictateTranscribeField(section, { timeoutMs: Math.max(1, deadline - Date.now()) })
             : await firstVisibleInSectionFrame(
             this.editorPage,
@@ -1055,7 +1060,7 @@ export class PrognocisBrowser {
         throw new Error(`PrognoCIS ${section} field did not retain the approved text before save`);
       }
       if (section === 'hpi' && !this.usesDictateTranscribe) await this.assertSelectedHpiComplaint();
-      const active = this.usesDictateTranscribe ? await this.dictateTranscribeField(section) : null;
+      const active = this.usesDictateTranscribeFor(section) ? await this.dictateTranscribeField(section) : null;
       const save = active ? {
         locator: active.scope.locator(this.selectors.dictateTranscribeSaveButton).filter({ visible: true })
       } : await firstVisibleInSectionFrame(
@@ -1064,7 +1069,7 @@ export class PrognocisBrowser {
         this.config.sectionLoadTimeoutMs ?? 10_000
       );
       await waitForConfiguredSave(this.editorPage, {
-        urlPattern: this.usesDictateTranscribe ? this.config.dictateTranscribeSaveUrlPattern
+        urlPattern: this.usesDictateTranscribeFor(section) ? this.config.dictateTranscribeSaveUrlPattern
           : this.config.sectionSaveUrlPatterns?.[section] ?? this.config.sectionSaveUrlPattern,
         successSelector: this.selectors.sectionSaveSuccess,
         timeoutMs: this.config.saveTimeoutMs ?? 90_000,

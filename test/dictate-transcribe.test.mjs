@@ -11,7 +11,7 @@ const titles = {
 };
 
 // Synthetic DOM only: production selectors still require capture from the clinic.
-test('Dictate/Transcribe uses the exact five subsections and preserves the save/read-back flow', async (t) => {
+test('Dictate/Transcribe uses five subsections plus a separate Chief Complaint editor and preserves the save/read-back flow', async (t) => {
   const browser = await chromium.launch({
     headless: true, executablePath: await resolveChromiumExecutable({ projectRoot: process.cwd() })
   });
@@ -21,7 +21,7 @@ test('Dictate/Transcribe uses the exact five subsections and preserves the save/
     t.after(() => context.close());
     const page = await context.newPage();
     page.setDefaultTimeout(1500);
-    const saved = { ...Object.fromEntries(Object.keys(titles).map(key => [key, ''])),
+    const saved = { chiefComplaint: '', ...Object.fromEntries(Object.keys(titles).map(key => [key, ''])),
       socialHistory: 'Existing social history', ...initial };
     const writes = [];
     await page.route('https://ehr.example.test/**', async route => {
@@ -34,6 +34,12 @@ test('Dictate/Transcribe uses the exact five subsections and preserves the save/
         if (section !== 'draft' && section !== droppedSave) saved[section] = value;
         return route.fulfill({ json: { saved: true } });
       }
+      if (url.pathname === '/chief') return route.fulfill({contentType:'text/html',body:`
+        <textarea id="chief-note"></textarea><button id="chief-save" onclick="save()">Save</button>
+        <script>
+          document.querySelector('#chief-note').value=${JSON.stringify(saved.chiefComplaint)};
+          async function save(){await fetch('/chief',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({section:'chiefComplaint',value:document.querySelector('#chief-note').value})});}
+        </script>`});
       if (url.pathname === '/dictate') {
         const section = url.searchParams.get('section') ?? 'hpi';
         const rows = Object.entries(titles).map(([key, title]) =>
@@ -55,6 +61,7 @@ test('Dictate/Transcribe uses the exact five subsections and preserves the save/
           </script>` });
       }
       return route.fulfill({ contentType: 'text/html', body: `
+        <button id="chief-menu" onclick="document.querySelector('iframe').src='/chief'">Chief Complaint</button>
         <button id="dictate-menu" onclick="document.querySelector('iframe').src='/dictate'">Dictate Transcribe</button>
         <div id="status">Draft</div>
         <button id="draft-save" onclick="fetch('/draft', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({section:'draft'}) })">Save Draft</button>
@@ -65,8 +72,10 @@ test('Dictate/Transcribe uses the exact five subsections and preserves the save/
       url: 'https://ehr.example.test/encounter', noteEntryMode: 'dictate-transcribe',
       dictateTranscribeUrlPattern: '/dictate(?:\\?|$)', dictateTranscribeSaveUrlPattern: '/dictate$',
       draftSaveUrlPattern: '/draft$', editableStatusPattern: '^Draft$', draftStatusPattern: '^Draft$',
+      sectionUrlPatterns: {chiefComplaint:'/chief$'}, sectionSaveUrlPatterns: {chiefComplaint:'/chief$'},
       sectionLoadTimeoutMs: 750, saveTimeoutMs: 1500,
       selectors: {
+        chiefComplaintMenu:'#chief-menu',chiefComplaintField:'#chief-note',chiefComplaintSaveButton:'#chief-save',
         dictateTranscribeMenu: '#dictate-menu', dictateTranscribeTitles: '.title',
         dictateTranscribeHeading: '#heading', dictateTranscribeField: '#note',
         dictateTranscribeSaveButton: '#save', saveDraftButton: '#draft-save', draftStatus: '#status'
@@ -81,7 +90,7 @@ test('Dictate/Transcribe uses the exact five subsections and preserves the save/
     return { destination, saved, writes, page };
   }
 
-  await t.test('writes all five, reopens, and skips identical text on replay', async t => {
+  await t.test('writes all six, reopens, and skips identical text on replay', async t => {
     const { destination, saved, writes, page } = await setup(t);
     const value = artifact();
     assert.equal((await destination.process(value, { writeEnabled: true })).duplicate, false);
@@ -90,7 +99,7 @@ test('Dictate/Transcribe uses the exact five subsections and preserves the save/
     assert.equal(await page.locator('#note').inputValue(), 'Existing complaint HPI');
     assert.deepEqual(writes, [...Object.keys(value.sections), 'draft']);
     assert.equal((await destination.process(value, { writeEnabled: true })).duplicate, true);
-    assert.equal(writes.length, 6);
+    assert.equal(writes.length, 7);
   });
   await t.test('sections-only saving and blank notes retain existing behavior', async t => {
     const { destination, saved, writes } = await setup(t);
@@ -98,9 +107,10 @@ test('Dictate/Transcribe uses the exact five subsections and preserves the save/
     const value = artifact({ sections: { ...artifact().sections, ros: '' } });
     assert.equal((await destination.process(value, { writeEnabled: true })).status, 'DRAFT_VERIFIED');
     assert.equal(saved.ros, '');
-    assert.deepEqual(writes, ['hpi', 'physicalExamination', 'assessment', 'plan']);
+    assert.deepEqual(writes, ['chiefComplaint', 'hpi', 'physicalExamination', 'assessment', 'plan']);
   });
   for (const scenario of [
+    { name: 'existing conflicting Chief Complaint', initial: { chiefComplaint: 'Existing clinician complaint' }, error: /refusing overwrite/ },
     { name: 'existing conflicting text', initial: { plan: 'Existing clinician plan' }, error: /refusing overwrite/ },
     { name: 'wrong active subsection', wrongHeading: true, error: { code: 'DICTATE_TRANSCRIBE_SECTION_NOT_ACTIVE' } },
     { name: 'ambiguous title', duplicateTitle: true, error: /strict mode violation/ },
@@ -118,8 +128,8 @@ test('Dictate/Transcribe uses the exact five subsections and preserves the save/
     assert.equal(saved.plan, '');
     assert.equal(writes.includes('draft'), false);
   });
-  await t.test('successful HTTP response without persisted text fails reopened read-back', async t => {
-    const { destination } = await setup(t, { droppedSave: 'plan' });
+  await t.test('successful Chief Complaint save response without persisted text fails reopened read-back', async t => {
+    const { destination } = await setup(t, { droppedSave: 'chiefComplaint' });
     await assert.rejects(destination.process(artifact(), { writeEnabled: true }), { code: 'DRAFT_READBACK_FAILED' });
   });
 });

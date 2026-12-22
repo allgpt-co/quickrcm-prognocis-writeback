@@ -11,7 +11,7 @@ Care1960 POST response (HTTP or captured JSON file)
   -> map HPI + ROS + Physical Examination + Assessment + Plan
   -> match the exact PrognoCIS patient and encounter
   -> stop on conflicting existing text; save missing sections as a draft
-  -> reopen and verify all five sections and draft status
+  -> reopen and verify all six sections and draft status
   -> record local verification proof; skip the same verified content on repeats
 ```
 
@@ -222,7 +222,7 @@ and the live PrognoCIS canary still require verification.
 
 ## Destination behavior
 
-All five section keys and attestation/identity metadata are required. Following
+All six section keys and attestation/identity metadata are required. Following
 Care1960 migration `0023`, section values may be strings or null, including blank,
 heading-only, or placeholder text such as `Not documented`. The writer preserves
 supplied text with its existing outer-whitespace trimming and treats null as an
@@ -230,7 +230,7 @@ empty narrative. It never fills missing findings with generated text. Missing ke
 non-string/non-null values, and values exceeding 200,000 UTF-16 units are rejected.
 An empty source section leaves an empty EHR field untouched; any different existing
 EHR text still stops the record, including when the source is blank or a placeholder.
-All five resulting fields and draft status must match on read-back before normal
+All six resulting fields and draft status must match on read-back before normal
 acknowledgement. Physical assessment maps to Physical Examination, never the
 separate Assessment section. No diagnosis
 codes, symptom checkboxes, signing, finalization, or claims actions are performed.
@@ -250,7 +250,7 @@ It opens **Dictate Transcribe** and selects these exact titles:
 Each selection must show the matching editor heading (with an optional `Notes`
 suffix) and one visible editor in that frame before writing. The writer saves
 each section using the existing click-and-confirm flow, checks draft status,
-then reopens the same encounter and verifies all five subsections. It skips
+Chief Complaint uses a separately captured editor because it is not a Dictate/Transcribe title. The writer then reopens the same encounter and verifies all six narratives. It skips
 identical text and refuses conflicting text. It does not select an HPI complaint
 in this mode or change other Dictate/Transcribe titles.
 
@@ -297,7 +297,7 @@ canary before scheduling. See [readiness](LIVE_READINESS_CHECKLIST.md),
 
 In `section-screens` mode, Assessment and Plan use Assessment → Notes and require
 both Notes-tab selectors and Assessment page/save URL patterns. Both narratives
-are required API keys (text or null) in the version 4 artifact and are included in
+are required API keys (text or null) in the version 5 artifact and are included in
 its verification hash. Deploy Care1960 migration 0028 before this writer. Legacy
 version 3 artifacts are rejected. The writer never edits diagnosis codes or Procedures.
 
@@ -371,3 +371,5 @@ Use `--test-email` instead of `--loop` for one explicitly requested delivery tes
 No browser opens and no EHR changes occur. Without either flag, one check runs.
 The monitor has its own lock and durable state; never share its state directory
 between multiple tenants. Changing the monitor's tenant requires a new state volume.
+
+Chief Complaint requires Care1960 migration `0031`. Deploy the additive API migration before this writer. Version 5 requires `note.chief_complaint` (text or null) and includes it in the artifact hash, preventing old five-section verification records from acknowledging a pending six-section write. Completed source exports are not requeued.

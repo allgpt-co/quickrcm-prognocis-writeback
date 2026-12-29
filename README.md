@@ -371,3 +371,14 @@ Use `--test-email` instead of `--loop` for one explicitly requested delivery tes
 No browser opens and no EHR changes occur. Without either flag, one check runs.
 The monitor has its own lock and durable state; never share its state directory
 between multiple tenants. Changing the monitor's tenant requires a new state volume.
+
+### Container browser mode
+
+The writer entrypoint uses headed Chromium on a private Xvfb display by default.
+It allocates a free display, disables X TCP listening, and closes Chromium and
+Xvfb when the single-shot run ends. CDP stays on loopback. Passthrough commands
+(such as the monitor or `sleep infinity`) do not start a display or browser.
+`BROWSER_HEADLESS=true` restores the previous headless startup for rollback.
+The `browser.headless` JSON setting does not control a browser launched via CDP.
+Keep the scheduler's per-run temporary profile and the persistent verification
+and retry ledgers; do not delete the ledgers to recover a browser-access failure.

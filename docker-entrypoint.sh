@@ -5,7 +5,7 @@
 #
 # Responsibilities
 #   1. Resolve the Playwright-installed Chromium binary.
-#   2. Launch headless Chromium with CDP on 127.0.0.1:9223 (loopback only),
+#   2. Launch headed Chromium with CDP on 127.0.0.1:9223 (loopback only),
 #      using the repository's documented user-data directory
 #      (.runtime/shared-clinical-browser-profile) so authenticated sessions
 #      persist across restarts when .runtime is a mounted volume.
@@ -25,6 +25,7 @@
 #   BROWSER_USER_DATA_DIR  Chromium profile directory (default:
 #                       $PROJECT_ROOT/.runtime/shared-clinical-browser-profile)
 #   CHROMIUM_EXECUTABLE  explicit Chromium binary override
+#   BROWSER_HEADLESS     true for headless rollback; default false (private Xvfb)
 #
 # Strictly POSIX sh; no bashisms. No credentials live here — runtime secrets
 # arrive as environment variables and mounted files, never in this script or
@@ -41,6 +42,8 @@ CDP_URL="http://${CDP_HOST}:${CDP_PORT}"
 USER_DATA_DIR="${BROWSER_USER_DATA_DIR:-${PROJECT_ROOT}/.runtime/shared-clinical-browser-profile}"
 
 CHROMIUM_BIN=""
+XVFB_PID=""
+DISPLAY_FILE=""
 CHROMIUM_PID=""
 CLI_PID=""
 START_CHROMIUM=0
@@ -146,7 +149,14 @@ forward_signal() {
 }
 
 trap forward_signal TERM INT
-trap 'stop_chromium' EXIT
+stop_display() {
+  if [ -n "$XVFB_PID" ]; then
+    kill "$XVFB_PID" 2>/dev/null || true
+    wait "$XVFB_PID" 2>/dev/null || true
+  fi
+  if [ -n "$DISPLAY_FILE" ]; then rm -f -- "$DISPLAY_FILE"; fi
+}
+trap 'stop_chromium; stop_display' EXIT
 
 # --- resolve the command ----------------------------------------------------
 # Docker CMD (or a full override) arrives as $@. Recognized forms:
@@ -196,10 +206,9 @@ if [ "$START_CHROMIUM" -eq 1 ]; then
   fi
   chmod 700 "$USER_DATA_DIR"
 
-  # Launch headless Chromium with CDP on the loopback interface only:
-  #   --headless=new                    headless browser (the app's config
-  #                                     headless flag only applies to
-  #                                     self-launch mode, which is unused here)
+  # Launch headed Chromium with CDP on the loopback interface only:
+  #   --headless=new                    only when BROWSER_HEADLESS=true; the
+  #                                     app config flag does not control CDP
   #   --disable-popup-blocking          allow the post-login application window
   #   --no-sandbox                      non-root user; matches Playwright's
   #                                     chromiumSandbox=false default
@@ -218,8 +227,30 @@ if [ "$START_CHROMIUM" -eq 1 ]; then
   #   about:blank                       open a default page so
   #                                     browser.contexts()[0] exists for
   #                                     connectOverCDP
+  # Default to a normal headed browser on a private virtual display. A fresh
+  # headless session is challenged before the EHR login form is available.
+  # Keep headless as an explicit rollback option, never expose an X listener.
+  HEADLESS_FLAG=""
+  if [ "${BROWSER_HEADLESS:-false}" = "true" ]; then
+    HEADLESS_FLAG="--headless=new"
+  else
+    DISPLAY_FILE="$(mktemp /tmp/writeback-display.XXXXXX)"
+    Xvfb -displayfd 3 -screen 0 1440x1000x24 -nolisten tcp 3>"$DISPLAY_FILE" >/dev/null 2>&1 &
+    XVFB_PID=$!
+    display_wait=0
+    while [ ! -s "$DISPLAY_FILE" ]; do
+      if ! kill -0 "$XVFB_PID" 2>/dev/null || [ "$display_wait" -ge 10 ]; then
+        echo "docker-entrypoint: virtual display failed to start" >&2
+        exit 1
+      fi
+      sleep 1
+      display_wait=$((display_wait + 1))
+    done
+    DISPLAY=":$(cat "$DISPLAY_FILE")"
+    export DISPLAY
+  fi
   "$CHROMIUM_BIN" \
-    --headless=new \
+    ${HEADLESS_FLAG:+"$HEADLESS_FLAG"} \
     --disable-popup-blocking \
     --no-sandbox \
     --remote-debugging-address=127.0.0.1 \

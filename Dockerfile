@@ -5,7 +5,7 @@
 #
 # Single-shot CLI batch job: reads an attested clinical record, matches the
 # exact PrognoCIS patient/encounter, and writes HPI/ROS/PE narratives through
-# headless Chromium via Chrome DevTools Protocol. No web server.
+# headed Chromium via Chrome DevTools Protocol. No web server.
 #
 # Stage 1 (build):  installs the exact locked dependencies, installs Playwright
 #                   Chromium + OS libraries, copies source/tests/fixtures, and
@@ -66,7 +66,7 @@ WORKDIR /app
 
 # Timezone data so TZ=America/Chicago resolves correctly.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends tzdata \
+    && apt-get install -y --no-install-recommends tzdata xvfb \
     && rm -rf /var/lib/apt/lists/*
 
 # Runtime dependencies only: dotenv and playwright are both runtime deps.
@@ -86,7 +86,7 @@ RUN ./node_modules/.bin/playwright install-deps chromium \
 # Tested application code only — no tests, fixtures, or example configs.
 COPY --from=build /app/src src/
 
-# Container startup: resolves and launches the Playwright-installed headless
+# Container startup: resolves and launches the Playwright-installed headed
 # Chromium with CDP on 127.0.0.1:9223, waits for CDP readiness, then runs the
 # Node CLI and propagates its exit code.
 COPY --chmod=0755 docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
